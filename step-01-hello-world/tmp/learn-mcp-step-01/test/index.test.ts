@@ -1,4 +1,3 @@
-
 import { describe, it, expect } from "vitest";
 import { exports } from "cloudflare:workers";
 
@@ -18,6 +17,9 @@ describe("MCP Server concurrency", () => {
                         headers: {
                             "Content-Type": "application/json",
                             "Accept": "application/json, text/event-stream",
+                            "MCP-Protocol-Version": "2026-07-28",
+                            "Mcp-Method": "tools/call",
+                            "Mcp-Name": "greet",
                         },
                         body: JSON.stringify({
                             jsonrpc: "2.0",
@@ -26,24 +28,39 @@ describe("MCP Server concurrency", () => {
                             params: {
                                 name: "greet",
                                 arguments: { name },
+                                _meta: {
+                                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                                    "io.modelcontextprotocol/clientCapabilities": {
+                                        experimental: {},
+                                        sampling: {},
+                                        elicitation: {},
+                                        roots: {},
+                                        extensions: {},
+                                    },
+                                },
                             },
                         }),
                     }
                 );
 
-                expect(response.status).toBe(200);
-
                 const body = await response.text();
 
-                const dataLine = body
-                    .split("\n")
-                    .find((line) => line.startsWith("data:"));
+                if (response.status !== 200) {
+                    throw new Error(`HTTP ${response.status}: ${body}`);
+                }
 
-                expect(dataLine).toBeDefined();
+                // Modern responses may be JSON or Server-Sent Events.
+                const data = body.includes("data:")
+                    ? body
+                        .split("\n")
+                        .find((line) => line.startsWith("data:"))
+                        ?.slice(5)
+                        .trim()
+                    : body;
 
-                const result = JSON.parse(
-                    dataLine!.slice(5).trim()
-                );
+                expect(data).toBeDefined();
+
+                const result = JSON.parse(data!);
 
                 return {
                     name,

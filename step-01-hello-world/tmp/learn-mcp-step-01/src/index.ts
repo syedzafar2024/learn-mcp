@@ -50,7 +50,9 @@ const createServer: McpServerFactory = (_ctx: McpRequestContext) => {
     return server;
 };
 
-const McpHandler = createMcpHandler(createServer);
+const McpHandler = createMcpHandler(createServer, {
+    legacy: "reject",
+});
 
 export default {
     async fetch(request: Request): Promise<Response> {
