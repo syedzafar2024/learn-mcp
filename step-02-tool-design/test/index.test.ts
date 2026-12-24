@@ -289,10 +289,11 @@ describe("Notes CRUD operations", () => {
 	});
 
 	it("handles concurrent note creation without conflicts", async () => {
+		await clearKV(env.NOTES);
 		const names = Array.from({ length: 10 }, (_, i) => `Concurrent${i + 1}`);
 
 		const responses = await Promise.all(
-			names.map(async (name, index) => {
+			names.map(async (name) => {
 				const result = await callTool("create_note", {
 					name: "create_note",
 					arguments: {
@@ -301,9 +302,17 @@ describe("Notes CRUD operations", () => {
 					},
 				});
 
+				expect(result).toBeDefined();
+				expect(result.structuredContent).toBeDefined();
+				expect(result.structuredContent.note).toBeDefined();
+				expect(result.structuredContent.note.id).toBeDefined();
+				expect(result.structuredContent.note.title).toBe(name);
+				expect(result.structuredContent.note.content).toBe(`Content for ${name}.`);
+
 				return {
-					name: result.structuredContent?.note?.title || name,
-					id: result.structuredContent?.note?.id,
+					name: result.structuredContent.note.title,
+					id: result.structuredContent.note.id,
+					content: result.structuredContent.note.content,
 				};
 			})
 		);
@@ -312,6 +321,116 @@ describe("Notes CRUD operations", () => {
 		// Each should have a unique note
 		const ids = responses.map((r) => r.id).filter(Boolean);
 		const uniqueIds = new Set(ids);
-		expect(uniqueIds.size).toBeGreaterThanOrEqual(8); // Allow for rare collisions
+		expect(uniqueIds.size).toBe(10); // All 10 must be unique UUIDs
+
+		// Verify each note exists in storage with correct content
+		for (const r of responses) {
+			const getResult = await callTool("get_note", {
+				name: "get_note",
+				arguments: { noteId: r.id },
+			});
+			expect(getResult.structuredContent.note.id).toBe(r.id);
+			expect(getResult.structuredContent.note.title).toBe(r.name);
+			expect(getResult.structuredContent.note.content).toBe(r.content);
+		}
+	});
+
+	it("returns all expected records without duplicate IDs during pagination", async () => {
+		await clearKV(env.NOTES);
+
+		// Create 15 notes for pagination testing
+		const createdIds: string[] = [];
+		for (let i = 0; i < 15; i++) {
+			const result = await callTool("create_note", {
+				name: "create_note",
+				arguments: {
+					title: `Pagination Note ${i + 1}`,
+					content: `Content ${i + 1}`,
+				},
+			});
+			createdIds.push(result.structuredContent.note.id);
+		}
+
+		// Paginate through all records
+		const allIds: string[] = [];
+		let cursor: string | null | undefined = undefined;
+		let iterations = 0;
+		do {
+			const result = await callTool("list_notes", {
+				name: "list_notes",
+				arguments: { cursor: cursor ?? undefined, limit: 5 },
+			});
+			for (const note of result.structuredContent.notes) {
+				allIds.push(note.id);
+			}
+			cursor = result.structuredContent.nextCursor;
+			iterations++;
+		} while (cursor !== null && iterations < 10);
+
+		// Verify no duplicates and all records found
+		const uniqueIds = new Set(allIds);
+		expect(allIds.length).toBe(15);
+		expect(uniqueIds.size).toBe(15);
+		// All created IDs should be present
+		for (const id of createdIds) {
+			expect(allIds).toContain(id);
+		}
+	});
+
+	it("repeated deletion is idempotent", async () => {
+		const result = await callTool("create_note", {
+			name: "create_note",
+			arguments: {
+				title: "Idempotent Delete Test",
+				content: "This note will be deleted twice.",
+			},
+		});
+		const noteId = result.structuredContent.note.id;
+
+		// First deletion
+		const delete1 = await callTool("delete_note", {
+			name: "delete_note",
+			arguments: { noteId },
+		});
+		expect(delete1.structuredContent.success).toBe(true);
+
+		// Second deletion (should be idempotent - not an error)
+		const delete2 = await callTool("delete_note", {
+			name: "delete_note",
+			arguments: { noteId },
+		});
+		expect(delete2.structuredContent.success).toBe(true);
+	});
+
+	it("returns error for missing note", async () => {
+		const fakeId = "00000000-0000-0000-0000-000000000000";
+		const result = await callTool("get_note", {
+			name: "get_note",
+			arguments: { noteId: fakeId },
+		});
+		expect(result.isError).toBe(true);
+		expect(result.content[0].text).toContain("not found");
+	});
+
+	it("handles invalid pagination limit gracefully", async () => {
+		await clearKV(env.NOTES);
+		await callTool("create_note", {
+			name: "create_note",
+			arguments: { title: "Limit Test", content: "Content" },
+		});
+
+		// Test limit=1
+		const result1 = await callTool("list_notes", {
+			name: "list_notes",
+			arguments: { cursor: undefined, limit: 1 },
+		});
+		expect(result1.structuredContent.notes.length).toBeLessThanOrEqual(1);
+
+		// Test limit=0 (invalid per schema - should return error)
+		const result2 = await callTool("list_notes", {
+			name: "list_notes",
+			arguments: { cursor: undefined, limit: 0 },
+		});
+		expect(result2.isError).toBe(true);
 	});
 });

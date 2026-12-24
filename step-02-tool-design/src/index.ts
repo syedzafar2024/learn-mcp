@@ -58,6 +58,9 @@ const createServer: McpServerFactory = (_ctx: McpRequestContext) => {
         outputSchema: listNotesOutputSchema,
         annotations: {
             readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false,
         },
     }, async ({ cursor, limit }) => {
         try {
@@ -120,6 +123,9 @@ const createServer: McpServerFactory = (_ctx: McpRequestContext) => {
         outputSchema: getNoteOutputSchema,
         annotations: {
             readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false,
         },
     }, async ({ noteId }) => {
         try {
@@ -165,6 +171,12 @@ const createServer: McpServerFactory = (_ctx: McpRequestContext) => {
         description: "Create a new sales note with title and content",
         inputSchema: createNoteSchema,
         outputSchema: createNoteOutputSchema,
+        annotations: {
+            readOnlyHint: false,
+            destructiveHint: false,
+            idempotentHint: false,
+            openWorldHint: false,
+        },
     }, async ({ title, content }) => {
         try {
             // Validate title and content
@@ -233,7 +245,10 @@ const createServer: McpServerFactory = (_ctx: McpRequestContext) => {
         inputSchema: deleteNoteSchema,
         outputSchema: deleteNoteOutputSchema,
         annotations: {
+            readOnlyHint: false,
             destructiveHint: true,
+            idempotentHint: true,
+            openWorldHint: false,
         },
     }, async ({ noteId }) => {
         try {
