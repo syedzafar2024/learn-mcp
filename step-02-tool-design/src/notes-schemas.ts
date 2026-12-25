@@ -22,7 +22,7 @@ export type ListNotesInput = z.infer<typeof listNotesSchema>;
 
 export const listNotesOutputSchema = z.object({
     notes: z.array(noteSchema),
-    nextCursor: z.string().nullable(),
+    nextCursor: z.union([z.string(), z.null()]),
 });
 
 export type ListNotesOutput = z.infer<typeof listNotesOutputSchema>;

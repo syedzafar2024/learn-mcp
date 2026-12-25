@@ -1,4 +1,4 @@
-import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler, McpServer, fromJsonSchema } from "@modelcontextprotocol/server";
 import type { McpServerFactory, McpRequestContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { listNotesSchema, getNoteSchema, createNoteSchema, deleteNoteSchema, listNotesOutputSchema, getNoteOutputSchema, createNoteOutputSchema, deleteNoteOutputSchema, noteSchema } from "./notes-schemas";
@@ -55,7 +55,31 @@ const createServer: McpServerFactory = (_ctx: McpRequestContext) => {
         title: "List Notes",
         description: "List all sales notes for Stockroom with native cursor pagination",
         inputSchema: listNotesSchema,
-        outputSchema: listNotesOutputSchema,
+        outputSchema: fromJsonSchema({
+            type: "object",
+            properties: {
+                notes: {
+                    type: "array",
+                    items: {
+                        type: "object",
+                        properties: {
+                            id: { type: "string", format: "uuid" },
+                            title: { type: "string", minLength: 1, maxLength: 100 },
+                            content: { type: "string", minLength: 1, maxLength: 2000 },
+                            createdAt: { type: "string", format: "date-time" },
+                        },
+                        required: ["id", "title", "content", "createdAt"],
+                    },
+                },
+                nextCursor: {
+                    anyOf: [
+                        { type: "string" },
+                        { type: "null" },
+                    ],
+                },
+            },
+            required: ["notes", "nextCursor"],
+        }),
         annotations: {
             readOnlyHint: true,
             destructiveHint: false,
