@@ -111,16 +111,31 @@ const createServer: McpServerFactory = (_ctx: McpRequestContext) => {
                 }
             }
 
+            const nextCursor = result.list_complete ? null : (result.cursor || null);
+            const hasMore = nextCursor !== null;
+
+            let text: string;
+            if (notes.length === 0) {
+                text = "No sales notes found. Create your first note using the create_note tool.";
+            } else {
+                const lines = [
+                    `Found ${notes.length} note(s)${hasMore ? ` (page of up to ${limit}; more pages available)` : ""}:`,
+                    ...notes.map((n) => `- ${n.id}: "${n.title}" — ${n.content} (created ${n.createdAt})`),
+                ];
+                if (hasMore) {
+                    lines.push(`Next page cursor: ${nextCursor}`);
+                }
+                text = lines.join("\n");
+            }
+
             return {
                 content: [{
                     type: "text" as const,
-                    text: notes.length > 0
-                        ? `Found ${notes.length} note(s).`
-                        : "No sales notes found. Create your first note using the create_note tool."
+                    text,
                 }],
                 structuredContent: {
                     notes,
-                    nextCursor: result.list_complete ? null : (result.cursor || null),
+                    nextCursor,
                 },
             };
         } catch (error) {
@@ -162,7 +177,7 @@ const createServer: McpServerFactory = (_ctx: McpRequestContext) => {
                     return {
                         content: [{
                             type: "text" as const,
-                            text: `Note "${parsed.data.title}" retrieved successfully.`
+                            text: `Note "${parsed.data.title}" (ID: ${parsed.data.id}) retrieved successfully.\nContent: ${parsed.data.content}\nCreated: ${parsed.data.createdAt}`
                         }],
                         structuredContent: {
                             note: parsed.data,
@@ -243,7 +258,7 @@ const createServer: McpServerFactory = (_ctx: McpRequestContext) => {
             return {
                 content: [{
                     type: "text" as const,
-                    text: `Note "${title}" created successfully with ID: ${noteId}`
+                    text: `Note "${title}" created successfully with ID: ${noteId} (created ${now}).`
                 }],
                 // Include the note data in the response
                 structuredContent: {

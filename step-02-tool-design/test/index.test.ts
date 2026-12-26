@@ -52,6 +52,52 @@ async function callTool(method: string, params: any) {
 	return result.result;
 }
 
+// Helper to call an arbitrary MCP method (e.g. tools/list)
+async function callMethod(method: string, params: any = {}) {
+	const response = await SELF.fetch(
+		"https://example.com/mcp",
+		{
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"Accept": "application/json, text/event-stream",
+				"MCP-Protocol-Version": "2026-07-28",
+				"Mcp-Method": method,
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 2,
+				method,
+				params: {
+					...params,
+					_meta: {
+						"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+						"io.modelcontextprotocol/clientCapabilities": {
+							experimental: {},
+							sampling: {},
+							elicitation: {},
+							roots: {},
+							extensions: {},
+						},
+					},
+				},
+			}),
+		}
+	);
+
+	if (response.status !== 200) {
+		const body = await response.text();
+		throw new Error(`HTTP ${response.status}: ${body}`);
+	}
+
+	const text = await response.text();
+	const data = text.includes("data:")
+		? text.split("\n").find((line) => line.startsWith("data:"))?.slice(5).trim()
+		: text;
+
+	return JSON.parse(data!).result;
+}
+
 describe("Notes CRUD operations", () => {
 	let createdNoteId: string | null = null;
 
@@ -434,3 +480,167 @@ describe("Notes CRUD operations", () => {
 		expect(result2.isError).toBe(true);
 	});
 });
+	describe("list_notes boundary limits", () => {
+		beforeEach(async () => {
+			await clearKV(env.NOTES);
+		});
+
+		it("advertises integer bounds on tools/list", async () => {
+			const result = await callMethod("tools/list");
+			const tool = result.tools.find((t: any) => t.name === "list_notes");
+			expect(tool).toBeDefined();
+			const limitSchema = tool.inputSchema.properties.limit;
+			expect(limitSchema.type).toBe("integer");
+			expect(limitSchema.minimum).toBe(1);
+			expect(limitSchema.maximum).toBe(50);
+			expect(limitSchema.default).toBe(20);
+		});
+
+		it("accepts limit=0 as invalid (boundary below min)", async () => {
+			await callTool("create_note", {
+				name: "create_note",
+				arguments: { title: "Limit Test", content: "Content" },
+			});
+			const result = await callTool("list_notes", {
+				name: "list_notes",
+				arguments: { cursor: undefined, limit: 0 },
+			});
+			expect(result.isError).toBe(true);
+			expect(result.content[0].text).toContain("Limit must be between 1 and 50");
+		});
+
+		it("accepts limit=1", async () => {
+			await callTool("create_note", {
+				name: "create_note",
+				arguments: { title: "Limit Test", content: "Content" },
+			});
+			const result = await callTool("list_notes", {
+				name: "list_notes",
+				arguments: { cursor: undefined, limit: 1 },
+			});
+			expect(result.isError).not.toBe(true);
+			expect(result.structuredContent.notes.length).toBeLessThanOrEqual(1);
+		});
+
+		it("accepts limit=20 (default value)", async () => {
+			await callTool("create_note", {
+				name: "create_note",
+				arguments: { title: "Default Limit Test", content: "Content" },
+			});
+			const result = await callTool("list_notes", {
+				name: "list_notes",
+				arguments: { cursor: undefined, limit: 20 },
+			});
+			expect(result.isError).not.toBe(true);
+			expect(result.structuredContent.notes.length).toBeLessThanOrEqual(20);
+		});
+
+		it("accepts limit=50 (max allowed)", async () => {
+			await callTool("create_note", {
+				name: "create_note",
+				arguments: { title: "Max Limit Test", content: "Content" },
+			});
+			const result = await callTool("list_notes", {
+				name: "list_notes",
+				arguments: { cursor: undefined, limit: 50 },
+			});
+			expect(result.isError).not.toBe(true);
+			expect(result.structuredContent.notes.length).toBeLessThanOrEqual(50);
+		});
+
+		it("rejects limit=51 (boundary above max)", async () => {
+			await callTool("create_note", {
+				name: "create_note",
+				arguments: { title: "Over Limit Test", content: "Content" },
+			});
+			const result = await callTool("list_notes", {
+				name: "list_notes",
+				arguments: { cursor: undefined, limit: 51 },
+			});
+			expect(result.isError).toBe(true);
+			expect(result.content[0].text).toContain("Limit must be between 1 and 50");
+		});
+
+		it("omitting limit defaults to 20", async () => {
+			await callTool("create_note", {
+				name: "create_note",
+				arguments: { title: "Omitted Limit Test", content: "Content" },
+			});
+			const result = await callTool("list_notes", {
+				name: "list_notes",
+				arguments: { cursor: undefined },
+			});
+			expect(result.isError).not.toBe(true);
+			expect(result.structuredContent.notes.length).toBeLessThanOrEqual(20);
+		});
+	});
+
+	describe("list_notes text response enrichment", () => {
+		beforeEach(async () => {
+			await clearKV(env.NOTES);
+		});
+
+		it("includes note details in the text response", async () => {
+			await callTool("create_note", {
+				name: "create_note",
+				arguments: {
+					title: "Detail Note",
+					content: "Some detail content here.",
+				},
+			});
+
+			const result = await callTool("list_notes", {
+				name: "list_notes",
+				arguments: { cursor: undefined, limit: 10 },
+			});
+
+			expect(result.isError).not.toBe(true);
+			const text = result.content[0].text;
+			expect(text).toContain("Detail Note");
+			expect(text).toContain("Some detail content here.");
+			expect(text).toContain("created");
+		});
+
+		it("includes next page cursor in text when more pages available", async () => {
+			await clearKV(env.NOTES);
+			for (let i = 0; i < 4; i++) {
+				await callTool("create_note", {
+					name: "create_note",
+					arguments: {
+						title: `Cursor Note ${i + 1}`,
+						content: `Content ${i + 1}`,
+					},
+				});
+			}
+
+			const result = await callTool("list_notes", {
+				name: "list_notes",
+				arguments: { cursor: undefined, limit: 2 },
+			});
+
+			const text = result.content[0].text;
+			expect(text).toContain("Next page cursor:");
+		});
+
+		it("enriched text response co-exists with structuredContent", async () => {
+			await callTool("create_note", {
+				name: "create_note",
+				arguments: {
+					title: "Structured Detail",
+					content: "Structured content here.",
+				},
+			});
+
+			const result = await callTool("list_notes", {
+				name: "list_notes",
+				arguments: { cursor: undefined, limit: 10 },
+			});
+
+			expect(result.structuredContent).toBeDefined();
+			expect(Array.isArray(result.structuredContent.notes)).toBe(true);
+			expect(result.structuredContent.notes.length).toBeGreaterThan(0);
+			const text = result.content[0].text;
+			expect(text).toContain("Structured Detail");
+			expect(text).toContain("Structured content here.");
+		});
+	});

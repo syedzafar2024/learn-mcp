@@ -12,7 +12,7 @@ export type Note = z.infer<typeof noteSchema>;
 
 export const listNotesSchema = z.object({
     cursor: z.string().optional(),
-    limit: z.number().int().default(20),
+    limit: z.number().int().min(1).max(50).default(20),
 }).refine((data) => data.limit >= 1 && data.limit <= 50, {
     message: "Limit must be between 1 and 50",
     path: ["limit"],
